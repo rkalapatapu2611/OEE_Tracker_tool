@@ -1,0 +1,24 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&family=JetBrains+Mono:wght@700&display=swap');
+
+body {
+    font-family: 'Inter', sans-serif;
+    background-color: #f1f5f9;
+}
+
+.mono {
+    font-family: 'JetBrains Mono', monospace;
+}
+
+.log-container::-webkit-scrollbar { width: 6px; }
+.log-container::-webkit-scrollbar-track { background: #f1f5f9; }
+.log-container::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 10px; }
+
+.stop-badge {
+    animation: pulse-red 2s infinite;
+}
+
+@keyframes pulse-red {
+    0%   { opacity: 1; }
+    50%  { opacity: 0.5; }
+    100% { opacity: 1; }
+}

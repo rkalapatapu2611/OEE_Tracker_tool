@@ -66,7 +66,7 @@
                             <button id="stop-btn" onclick="handleStop()" class="bg-rose-600 hover:bg-rose-700 text-white font-black px-10 py-4 rounded-xl text-xl">STOP</button>
                             <div id="resume-controls" class="hidden flex gap-3">
                                 <button onclick="handleResume()" class="bg-emerald-500 text-white font-bold px-8 py-4 rounded-xl">RESUME</button>
-                                <button onclick="handleFinalComplete()" class="bg-indigo-600 text-white font-bold px-8 py-4 rounded-xl">COMPLETE & EXPORT</button>
+                                <button id="complete-btn" onclick="handleFinalComplete()" class="bg-indigo-600 text-white font-bold px-8 py-4 rounded-xl">COMPLETE & EXPORT</button>
                             </div>
                         </div>
                     </div>
@@ -79,6 +79,26 @@
                 </div>
             </div>
         </div>
+
+        <aside class="w-96 shrink-0 bg-white rounded-2xl shadow-sm border border-slate-200 flex flex-col overflow-hidden">
+            <div class="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
+                <h2 class="font-black uppercase text-sm tracking-widest text-slate-700">Shift Log</h2>
+                <span id="entry-count" class="text-[10px] font-black uppercase text-indigo-600 bg-indigo-100 px-3 py-1 rounded-full">0 Entries</span>
+            </div>
+            <div class="px-6 py-3 border-b border-slate-100">
+                <div class="relative">
+                    <svg class="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                    <input id="log-search" type="text" placeholder="Search History..." class="w-full bg-slate-50 border border-slate-200 rounded-xl pl-9 pr-4 py-2 text-sm font-bold outline-none focus:border-indigo-400">
+                </div>
+            </div>
+            <div id="log-container" class="log-container flex-1 overflow-y-auto px-4 py-3">
+                <p id="log-empty" class="text-center text-slate-400 italic mt-12">No history recorded</p>
+                <ul id="log-list" class="flex flex-col gap-2"></ul>
+            </div>
+            <div class="px-6 py-4 border-t border-slate-100">
+                <button onclick="handleExportCsv()" class="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-black uppercase tracking-wider text-sm px-4 py-3 rounded-xl shadow">Export Detailed Log (CSV)</button>
+            </div>
+        </aside>
     </main>
 
     <script src="{{ url_for('static', filename='js/terminal.js') }}"></script>

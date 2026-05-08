@@ -10,17 +10,17 @@
 | Product Name | Digital OEE Tool — Line 04 Production Terminal |
 | Version | 1.0 (MVP) |
 | Document Status | Draft |
-| Date | 2026-05-06 |
+| Date | 2026-05-08 |
 | Owner | Manufacturing Operations / Engineering |
-| Stack | Python 3.x, Flask, sqlite3 (stdlib), SQLite, Tailwind CSS, HTML/JS |
+| Companion docs | `TDD.md` (technical design — APIs, data model, validation), `ARCHITECTURE.md` (topology) |
+
+> This document captures **what the product must do and why**. Implementation details (API schemas, DDL, validation limits, error codes, configuration) live in `TDD.md`.
 
 ---
 
 ### 2. Executive Summary
 
-The Digital OEE Tool is a single-page, web-based production terminal that replaces paper-based or spreadsheet-based run tracking on Line 04. Operators start a production run, capture downtime events with reasons in real time, and write the completed session to a local SQLite database. The tool produces structured, queryable data that downstream OEE (Overall Equipment Effectiveness) reporting depends on — uptime, downtime categorization, run duration, and order-level traceability.
-
-> **v1 storage choice:** SQLite was selected over a networked database because the v1 deployment is a single shop-floor terminal with a single writer. SQLite gives us zero-install, file-based persistence and trivial backups (`cp oee.db backup.db`). Migration to a networked database (PostgreSQL or SQL Server) is anticipated when the tool expands to multiple lines — only `app/database.py` needs to change.
+The Digital OEE Tool is a single-page, web-based production terminal that replaces paper-based or spreadsheet-based run tracking on Line 04. Operators start a production run, capture downtime events with reasons in real time, and write the completed session to a structured store. The tool produces queryable data that downstream OEE (Overall Equipment Effectiveness) reporting depends on — uptime, downtime categorization, run duration, and order-level traceability.
 
 ---
 
@@ -41,7 +41,7 @@ The Digital OEE Tool solves these by enforcing structure at the point of capture
 #### 4.1 Goals
 - Capture every Line 04 production run digitally with a unique session ID.
 - Record every stop event with a reason code and free-text note, linked to its parent session.
-- Persist all data to SQL Server in a normalized two-table schema ready for BI consumption.
+- Persist all data in a normalized two-table schema ready for BI consumption.
 - Operate on a shop-floor terminal (touchscreen-friendly, large tap targets, high-contrast UI).
 
 #### 4.2 Success Metrics
@@ -49,7 +49,7 @@ The Digital OEE Tool solves these by enforcing structure at the point of capture
 |---|---|
 | % of runs captured digitally | ≥ 95% within 30 days of rollout |
 | Data completeness (run + order + style fields populated) | ≥ 90% |
-| Time from run completion to data in SQL | < 5 seconds |
+| Time from run completion to data persisted | < 5 seconds |
 | Operator training time | < 15 minutes |
 
 ---
@@ -63,7 +63,7 @@ The Digital OEE Tool solves these by enforcing structure at the point of capture
 
 **Secondary user — Shift Supervisor / Production Engineer**
 - Does not interact with the terminal directly.
-- Consumes data downstream from `ProductionSessions` and `ProductionDowntime` tables in BI tools.
+- Consumes data downstream from production-session and downtime tables in BI tools.
 
 ---
 
@@ -90,80 +90,111 @@ The Digital OEE Tool solves these by enforcing structure at the point of capture
 | ID | Requirement |
 |---|---|
 | FR-10 | Pressing **COMPLETE & EXPORT** shall finalize the session. If currently stopped, the active stop is closed and recorded. |
-| FR-11 | The frontend shall POST a JSON payload containing the session and all stop events to `/sync_session`. |
-| FR-12 | The backend shall insert one row into `ProductionSessions` and N rows into `ProductionDowntime` (one per stop), within a single transaction. |
+| FR-11 | The frontend shall submit the session and all stop events to the backend for persistence. |
+| FR-12 | The backend shall persist a session header and one downtime record per stop, atomically — either all rows are saved or none. |
 | FR-13 | On success, the operator shall see a success alert and the page shall reload to a fresh state. |
-| FR-14 | On database failure, the transaction shall rollback and the operator shall see an explicit error message; data shall not be silently lost. |
+| FR-14 | On a persistence failure, the operator shall see an explicit error message; data shall not be silently lost. |
 
 #### 6.4 UI / Visual State
 | ID | Requirement |
 |---|---|
-| FR-15 | The header shall display a live wall-clock (HH:MM:SS, 24-hour) and DB connection indicator. |
-| FR-16 | The "Downtime Capture" section shall be visually disabled (opacity + pointer-events none) until a run is started. |
+| FR-15 | The header shall display a live wall-clock (HH:MM:SS, 24-hour) and a database connection indicator. |
+| FR-16 | The "Downtime Capture" section shall be visually disabled until a run is started. |
 | FR-17 | Status badge shall switch between green "Running" and pulsing red "STOPPED" to give at-a-glance line state. |
 
----
-
-### 7. Data Model
-
-SQLite uses dynamic typing; the types listed below are declarations
-(affinity hints) rather than hard constraints.
-
-#### 7.1 `ProductionSessions`
-| Column | Type | Notes |
-|---|---|---|
-| SessionID | TEXT | PK; client-generated, 6-char alphanumeric |
-| Category | TEXT | Pattern / Leader / Tailout / Rewash / Redry |
-| RunNo | TEXT | Operator-entered |
-| OrderNo | TEXT | Operator-entered |
-| Style | TEXT | Operator-entered |
-| ActiveDuration | TEXT | `HH:MM:SS` (excludes stopped time) |
-| CreatedAt | TEXT | ISO-8601 timestamp written by the server |
-
-#### 7.2 `ProductionDowntime`
-| Column | Type | Notes |
-|---|---|---|
-| DowntimeID | INTEGER | PK; AUTOINCREMENT |
-| SessionID | TEXT | FK → ProductionSessions.SessionID |
-| StopReason | TEXT | From dropdown |
-| StopDuration | TEXT | `HH:MM:SS` |
-| StopNotes | TEXT | Free text; defaults to `"No note"` |
-
-> **Note for v1.1:** Store durations as integer seconds rather than `HH:MM:SS` strings to simplify aggregation. The `sql/reports.sql` views currently parse the strings inline as a workaround.
+> **API & data model:** see `TDD.md §3 (API Contracts)` and `TDD.md §4 (Data Model)` for the request/response schema and table definitions backing FR-11 through FR-14.
 
 ---
 
-### 8. Non-Functional Requirements
+### 7. Constraints
 
-| Category | Requirement |
-|---|---|
-| Performance | Session export round-trip < 500 ms (local file write). |
-| Durability | The SQLite file must survive process crashes; daily file-copy backups required (see README §Backups). |
-| Security | DB file should be readable only by the service account running the app. |
-| Compatibility | Tested on Chromium-based browsers running on shop-floor PCs (Windows 10/11). |
-| Accessibility | Tap targets ≥ 48px; high-contrast colors; no reliance on hover states. |
-
----
-
-### 9. Out of Scope (v1.0)
-
+#### 7.1 Scope constraints (Out of Scope for v1.0)
 - Multi-line support (only Line 04).
 - Authentication / per-operator login.
 - Editing or deleting a session after export.
 - Reporting dashboards (consumed externally via BI tools).
-- Offline queue / retry on DB outage.
+- Offline queue / retry on backend outage.
 - Mobile/phone form factors.
+
+#### 7.2 Operational constraints
+- One terminal, one operator, one session at a time. Concurrent writers are not supported in v1.0.
+- The terminal browser and the backend must be on the same host or reachable LAN — no offline buffer in v1.0.
+- Tap targets ≥ 48 px; high-contrast colors; no reliance on hover states (operators wear gloves).
+- Tested only on Chromium-based browsers running on shop-floor PCs (Windows 10/11).
+
+#### 7.3 Data & retention constraints
+- Sessions are immutable after export. Corrections require a downstream BI annotation, not an in-app edit.
+- Daily backups of the session store are an operator runbook responsibility (no automated backup in v1.0).
+
+> **Technical / performance constraints** (latency targets, validation limits, concurrency mechanics) are specified in `TDD.md §5 (Validation), §8 (Performance), §9 (Security)`.
+
+---
+
+### 8. Edge Cases and Error Handling
+
+User-facing behavior the product must guarantee. Implementation paths (status codes, exception types, transaction rollback) live in `TDD.md §6`.
+
+| # | Scenario | Expected user-facing behavior |
+|---|---|---|
+| EC-1 | Operator hits **COMPLETE** with no stops | Session is exported successfully with zero downtime records. |
+| EC-2 | Operator hits **COMPLETE** while still in STOPPED state | The in-progress stop is closed and included in the export. No partial stop is dropped. |
+| EC-3 | `Run #`, `Order #`, or `Style` left blank | Recorded as `"N/A"` (FR-4). |
+| EC-4 | Stop comment left blank | Recorded as `"No note"`. |
+| EC-5 | Operator clicks STOP twice rapidly | Second click is a no-op; only one stop record is opened. |
+| EC-6 | Operator clicks COMPLETE twice rapidly | **Known gap (v1.0):** second click surfaces an error to the operator; data is not double-written. v1.1 will disable the button on submit. |
+| EC-7 | Payload missing required fields or malformed | Operator sees an explicit error; nothing is saved. |
+| EC-8 | Backend / database write fails | Operator sees an explicit error and the in-memory session remains intact for retry — data is not silently lost (FR-14). |
+| EC-9 | Operator submits a duplicate session ID | Surfaces as an error to the operator; no rows are written. |
+| EC-10 | Browser tab refreshed before COMPLETE | **Known gap (v1.0):** in-memory session is lost. v1.1 will add a localStorage buffer. |
+| EC-11 | Network unreachable at COMPLETE | Operator sees an error; the page does **not** reload, so the session can be retried once connectivity returns. |
+
+---
+
+### 9. Acceptance Criteria
+
+The product is considered acceptable for pilot rollout when **all** of the following are demonstrably true.
+
+#### 9.1 Functional acceptance (per FR table)
+| ID | Acceptance Criterion |
+|---|---|
+| AC-1 | Pressing **START RUN** generates a 6-char alphanumeric Session ID displayed in the header (FR-1, FR-2). |
+| AC-2 | All five categories appear in the dropdown and are accepted by the backend (FR-3). |
+| AC-3 | A run submitted with empty Run/Order/Style fields persists those fields as `"N/A"` (FR-4). |
+| AC-4 | Pressing **STOP** flips the badge to pulsing red and pauses the active timer within 100 ms (FR-5, FR-17). |
+| AC-5 | All five stop reasons appear in the dropdown and are accepted (FR-6). |
+| AC-6 | Pressing **RESUME** appends a stop record with a non-zero duration and the entered note, clears the comment field, and resumes the active timer (FR-7, FR-8). |
+| AC-7 | A session with three stop/resume cycles results in one session header and three downtime records, all sharing the same Session ID (FR-9, FR-12). |
+| AC-8 | Pressing **COMPLETE & EXPORT** while STOPPED still records the in-progress stop (FR-10, EC-2). |
+| AC-9 | Successful export shows a success alert and the page reloads to a fresh state (FR-13). |
+| AC-10 | A backend write failure surfaces an explicit error to the operator and leaves the in-memory session intact for retry (FR-14, EC-8). |
+| AC-11 | Header shows a live HH:MM:SS wall clock (24-hour) and a DB indicator (FR-15). |
+| AC-12 | Downtime Capture section is visually disabled before **START RUN** is pressed (FR-16). |
+
+#### 9.2 Operator-experience acceptance
+| ID | Acceptance Criterion |
+|---|---|
+| AC-13 | Tap targets on the main controls (START / STOP / RESUME / COMPLETE / dropdowns) are large enough to operate reliably with gloves. |
+| AC-14 | Wall-clock time from completing a run to seeing the success alert is under 5 seconds (success metric §4.2). |
+| AC-15 | A new operator can be trained on the workflow in under 15 minutes (success metric §4.2). |
+
+#### 9.3 Pilot acceptance (rollout gate)
+| ID | Acceptance Criterion |
+|---|---|
+| AC-16 | One full shift on Line 04 captures ≥ 90% of runs digitally with no operator-reported data loss. |
+| AC-17 | At least 50 sessions are present in the session store with matching downtime rows over the pilot period. |
+| AC-18 | BI consumer can join sessions and downtime on Session ID and reproduce a sample OEE calculation against a manually-tracked control run within 5% tolerance. |
+
+> **Technical acceptance** (API contract tests, performance p95s, durability after kill -9, pytest pass rate) is specified in `TDD.md §10 (Test Coverage Map)`.
 
 ---
 
 ### 10. Open Questions & Risks
 
-1. **No offline buffer** — If the server is unreachable at completion (Flask process down, browser disconnected from terminal host), in-memory data may be lost on page reload. *Mitigation: add a localStorage queue with retry in v1.1.*
-2. **Single-writer database** — SQLite is appropriate for one shop-floor terminal but does not support concurrent writers. Migrating to multi-line requires swapping `app/database.py` for a networked DB.
-3. **No automatic backup** — The SQLite file is a single point of data loss. Document a daily file-copy or `.backup` job in operator runbooks.
-4. **No idempotency** — Double-clicking COMPLETE could insert twice. Disable button on submit and/or make `SessionID` insert idempotent server-side.
-5. **Duration as string** — `HH:MM:SS` is human-friendly but blocks SUM/AVG without inline parsing. Store seconds as INTEGER, format on read.
-6. **Single Flask process, `debug=True`** — Acceptable for dev; use a production WSGI server (waitress is included via `serve.py`) for rollout.
+1. **No offline buffer** — If the backend is unreachable at completion, in-memory data may be lost on page reload. *Mitigation: add a localStorage queue with retry in v1.1.*
+2. **Single-line scope** — v1.0 supports one terminal. Expanding to multiple lines requires a backend storage upgrade — see `TDD.md §2`.
+3. **No automatic backup** — A daily backup is an operational responsibility in v1.0. v1.1 to formalize.
+4. **No idempotency on COMPLETE** — Double-clicking can surface an error. v1.1 will disable the button on submit and/or make the insert idempotent (EC-6).
+5. **Session ID collisions** — 6-char alphanumeric gives ~2B combinations; collision risk is non-zero at scale. Consider server-generated UUIDs in v2.
 
 ---
 
@@ -171,21 +202,7 @@ SQLite uses dynamic typing; the types listed below are declarations
 
 | Phase | Scope | Exit Criteria |
 |---|---|---|
-| Dev | Existing code; local SQLite file | All FR-1 through FR-17 verified manually |
-| Pilot | One terminal on Line 04, one shift | 50 sessions captured with no data loss |
-| Rollout | All Line 04 shifts | 95% digital capture rate sustained for one week |
-| v1.1 | Address open questions §10 | Offline buffer, automated backups, schema fixes |
-
----
-
-### 12. Appendix — Current Code Surface
-
-- `app/__init__.py` — App factory, calls `init_db()`.
-- `app/config.py` — Resolves `DATABASE_PATH` against the project root.
-- `app/database.py` — `init_db()`, `save_session()`, sqlite3 connection helper.
-- `app/routes.py` — Blueprint with `GET /` and `POST /sync_session`.
-- `app/templates/index.html`, `app/static/{css,js}/*` — UI assets.
-- Endpoints:
-  - `GET  /` — Renders the terminal UI.
-  - `POST /sync_session` — Accepts session JSON, writes to SQLite, returns status.
-- Frontend state (in-browser only, lost on reload until export): `currentSessionId`, `currentRunStops[]`, `activeSeconds`, `stopStartTime`.
+| Dev | Existing code; local terminal | All FR-1 through FR-17 verified manually; AC-1 through AC-15 pass |
+| Pilot | One terminal on Line 04, one shift | AC-16, AC-17 met |
+| Rollout | All Line 04 shifts | 95% digital capture rate sustained for one week (success metric §4.2) |
+| v1.1 | Address open questions §10 | Offline buffer, automated backups, COMPLETE-button debounce / idempotent insert |
